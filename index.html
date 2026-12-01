@@ -296,7 +296,7 @@
   .rm-tag.t-shkok { color: #fff; background: #06C755; border-color: #06C755; }   /* 出荷依頼ボタンと同じ黄緑 */
   .rm-tag.t-biko { color: #00695c; background: #e0f2f1; }
   .rm-tag.t-hno { color: #c62828; background: #ffebee; border-style: dashed; }
-  .rm-tag.t-juchu { color: #bf0000; background: #fff; }   /* 楽天の受注日 */
+  .rm-tag.t-juchu { color: #bf0000; background: #fff; }   /* 楽天・ヤフーの受注日 */
   .rm-tag.t-sauto { color: #e65100; background: #fff3e0; }   /* 西濃シール 出荷日に自動印刷の予約 */
   .rm-tag.t-saerr { color: #fff; background: #c62828; border-color: #c62828; cursor: pointer; }
   .rm-tag.t-schk { color: #fff; background: #e65100; border-color: #e65100; cursor: pointer; }   /* 西濃シール確認（未） */
@@ -2583,15 +2583,22 @@ function rowMenuTags(it) {
   { const sa = String(it.seino_auto || '');   // 西濃シール自動印刷（2026-11-20）
     if (sa === '1') t.push(it.seino_auto_err ? ['saerr', '🖨停止'] : ['sauto', '🖨予約']);
     else if (sa === 'done') t.push(String(it.seino_chk || '') === '1' ? ['schkok', '✅シール'] : ['schk', '🔍シール確認']); }
-  const jd = rakutenJuchuDate(it);   // 楽天は受注日を一番右に（2026-11-11 本人指示）
+  const jd = rakutenJuchuDate(it);   // 楽天・ヤフーは受注日を一番右に（2026-11-11 楽天／12-01 ヤフー追加 本人指示）
   if (jd) t.push(['juchu', '受' + (jd.getMonth() + 1) + '/' + jd.getDate()]);
   return t;
 }
-// 楽天の受注日＝注文番号 419337-YYYYMMDD-xxxx の日付部分（行キー→備考の順に探す）
-function rakutenJuchuDate(it) {
+// 楽天・ヤフーの受注日。楽天＝注文番号 419337-YYYYMMDD-xxxx の日付部分（行キー→備考の順に探す）
+// ヤフー（手入力行・番号に日付なし）＝注文一元管理GAS(ingestKakouJuchu_)が同じ名前の注文と照合して書く juchu(yyyy-MM-dd)
+function juchuMall(it) {
   const k = String(it._uid || itemKey(it) || '');
   const cust = String(getVal(it, 'customer') || '');
-  if (!/^od_rakuten_/.test(k) && !/楽天/.test(cust)) return null;
+  return /^od_rakuten_/.test(k) || /楽天/.test(cust) ? '楽天' : /^od_yahoo_/.test(k) || /ヤフ/.test(cust) ? 'ヤフー' : '';
+}
+function rakutenJuchuDate(it) {
+  const k = String(it._uid || itemKey(it) || '');
+  if (!juchuMall(it)) return null;
+  const jm = String(it.juchu || '').match(/^(20\d{2})-(\d{2})-(\d{2})/);
+  if (jm) return new Date(+jm[1], +jm[2] - 1, +jm[3]);
   const m = (k + ' ' + String(getVal(it, 'remark') || '')).match(/\d{6}-(20\d{2})(\d{2})(\d{2})-\d+/);
   if (!m) return null;
   const d = new Date(+m[1], +m[2] - 1, +m[3]);
@@ -2623,7 +2630,7 @@ function rowMenuBtnHtml(it, k) {
   if (hasNote) TAG_TIP.note = '忘れちゃいけないメモ\n' + String(getVal(it, 'important_note'));
   if (getVal(it, 'nouhin_biko')) TAG_TIP.biko = '納品書の備考に印字\n' + String(getVal(it, 'nouhin_biko'));
   if (it.shk_sent) TAG_TIP.shkok = '内藤運輸へ出荷依頼済み（' + shkSentLabel(it) + '）\n未送信に戻すときは ⋯メニューから';
-  { const jd = rakutenJuchuDate(it); if (jd) TAG_TIP.juchu = '楽天の受注日 ' + (jd.getMonth() + 1) + '/' + jd.getDate() + '（' + '日月火水木金土'[jd.getDay()] + '）・' + Math.round((new Date(new Date().toDateString()) - jd) / 864e5) + '日前'; }
+  { const jd = rakutenJuchuDate(it); if (jd) TAG_TIP.juchu = juchuMall(it) + 'の受注日 ' + (jd.getMonth() + 1) + '/' + jd.getDate() + '（' + '日月火水木金土'[jd.getDay()] + '）・' + Math.round((new Date(new Date().toDateString()) - jd) / 864e5) + '日前'; }
   TAG_TIP.hno = 'この取引先は納品書・請求書に発注書番号が必要です。⋯→「📝 納品書の備考（発注No）」で入れてください';
   if (hasTokka) TAG_TIP.tokka = '特価 ' + yen(getVal(it, 'tokka')) + '（今回のみの単価）';
   if (hasSoryo) TAG_TIP.soryo = soryoIsNone(getVal(it, 'soryo')) ? '送料なし（0円で設定済み・納品書に運賃は入りません）' : '送料 ' + yen(getVal(it, 'soryo')) + '（税抜）';
