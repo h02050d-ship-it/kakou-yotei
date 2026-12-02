@@ -2584,7 +2584,7 @@ function rowMenuTags(it) {
     if (sa === '1') t.push(it.seino_auto_err ? ['saerr', '🖨停止'] : ['sauto', '🖨予約']);
     else if (sa === 'done') t.push(String(it.seino_chk || '') === '1' ? ['schkok', '✅シール'] : ['schk', '🔍シール確認']); }
   const jd = rakutenJuchuDate(it);   // 楽天・ヤフーは受注日を一番右に（2026-11-11 楽天／12-01 ヤフー追加 本人指示）
-  if (jd) { const bd = juchuBizDays(jd); t.push(['juchu', '受' + (jd.getMonth() + 1) + '/' + jd.getDate() + (bd > 0 ? '・' + bd + '営業日' : '・本日')]); }   // 12-02 経過営業日も（本人指示）
+  if (jd) { const bd = juchuBizDays(jd); t.push(['juchu', bd > 0 ? '受' + bd + '日経過' : '受当日']); }   // 12-02 日付はやめて「受N日経過」（N＝営業日・本人指示）。日付はツールチップ
   return t;
 }
 // 受注日の翌日〜今日までの営業日数（isWorkDay＝土日祝・会社休業日を除く）。受注当日は0
