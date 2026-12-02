@@ -1227,8 +1227,9 @@ function render() {
   const kessokuCols = cols;
   html += `<div class="sec-head sec-kessoku"><h2>結束予定</h2><span class="count">${kessoku.length}件</span></div>`;
   if (kessoku.length) {
-    html += `<div class="table-scroll"><table class="tbl-kessoku" id="tbl-kessoku">${buildHead(kessokuCols,'kessoku')}<tbody>`;
-    kessoku.forEach(it => { html += buildRow(it, 16, kessokuCols); });
+    // 備考欄の右のタグ（着日・特価・出荷など）＋⋯も製造中と同じく表示（12/2 本人指示）
+    html += `<div class="table-scroll"><table class="tbl-kessoku" id="tbl-kessoku">${buildHead(kessokuCols,'kessoku').replace('</tr></thead>', `<th style="width:${menuColW(kessoku)}"></th></tr></thead>`)}<tbody>`;
+    kessoku.forEach(it => { html += buildRow(it, 16, kessokuCols).replace(/<\/tr>$/, `<td>${rowMenuBtnHtml(it, itemKey(it))}</td></tr>`); });
     html += '</tbody></table></div>';
   } else {
     html += '<div class="sec-empty">結束予定なし — 製造中の「製造順」で1〜3を選ぶと表示されます</div>';
