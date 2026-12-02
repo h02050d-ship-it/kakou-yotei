@@ -214,6 +214,9 @@
   .tbl-minouhin tbody tr { background: #fff; opacity: 1; }
   .tbl-minouhin tbody tr:nth-child(even) { background: #f3f8ff; }
   .tbl-minouhin tbody td { color: #212121; }
+  /* 文字は製造中の製造順1〜3(ord-kessoku)と同じ小ささに(12/02 本人指示・薄くはしない) */
+  .tbl-minouhin tbody td, .tbl-minouhin tbody td .cust, .tbl-minouhin tbody td .bnum, .tbl-minouhin tbody td .dim, .tbl-minouhin tbody td.cust, .tbl-minouhin tbody td.bnum, .tbl-minouhin tbody td.dim, .tbl-minouhin tbody td.rmk, .tbl-minouhin tbody select { font-size: clamp(11px, .85vw, 16px) !important; }
+  .tbl-minouhin tbody td { padding-top: 0; padding-bottom: 0; line-height: 1.05; }
 
   .hm-F { background: #1565c0; }
   .hm-P { background: #2e7d32; }
