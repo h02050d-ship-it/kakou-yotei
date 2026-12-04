@@ -2410,6 +2410,12 @@ function toastShipOk() {
 // 西濃はシールを貼らない（西濃便＝シールなし）
 function isSeino(val) { return String(val || '').replace(/[\s　]/g, '') === '西濃'; }
 function seinoNoSeal(key, val) {
+  // 引取は段ボール不要（2026-12-04 本人「引取の場合は段ボールいらん」）
+  if (String(val || '').replace(/[\s　]/g, '') === '引取') {
+    const it0 = allItems.find(i => itemKey(i) === key);
+    if (it0 && String(getVal(it0, 'danball')) === '有') saveField(key, 'danball', '無');
+    return;
+  }
   if (!isSeino(val)) return;
   const it = allItems.find(i => itemKey(i) === key);
   if (it && String(getVal(it, 'seal')) === '有') saveField(key, 'seal', '無');
