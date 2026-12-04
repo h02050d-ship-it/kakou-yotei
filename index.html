@@ -390,6 +390,7 @@
   .tbl-minouhin tbody tr[data-mnsub] td:first-child { box-shadow: inset 4px 0 0 #90caf9; }
   /* 製造完了: 備考右端のうっすら削除マーク（完全削除） */
   td.rmk { position: relative; }
+  td.rmk.rmk-alert { color: #d32f2f !important; }   /* 備考に「入数○(標準△)要確認」→赤字 */
   .tbl-kanryo .rmk { padding-right: 26px !important; }
   .rmk-del {
     position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
@@ -1129,7 +1130,7 @@ function cellRenderers(it, sz) {
     zaiko: zaikoCell(it, k),
     carrier: genSel(it,'carrier',['-','内藤','西濃','佐川','自社','引取','郵便'],sz,'',carrierColors),
     due: `<div class="due-wrap" data-key="${k}" onclick="openDuePicker(this,event)">${dueDispHtml(getVal(it,'due'))}${dueKbnDispHtml(it)}${chakuDispHtml(it)}</div>`,
-    remark: `<td class="rmk" ${ea('remark')}>${e(getVal(it,'remark'))||''}</td>`
+    remark: `<td class="rmk${/入数.{0,12}要確認/.test(String(getVal(it,'remark')||''))?' rmk-alert':''}" ${ea('remark')}>${e(getVal(it,'remark'))||''}</td>`   // 入数要確認は赤字(2026-12-04 本人)
   };
 }
 
