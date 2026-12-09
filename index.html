@@ -3409,6 +3409,11 @@ function guessMark(it, field, carrier) {
   if (field === 'danball' && isCutSample(it) && isSeino(carrier === undefined ? getVal(it, 'carrier') : carrier)) {
     return { val: '有', why: 'サンプルの西濃は段ボールあり' };
   }
+  // 丸節は段ボール無（取引先表より優先・西濃/佐川は除く）2026-12-09 本人「丸節は段ボールいらない」
+  if (field === 'danball' && String(getVal(it, 'grade')) === '丸節') {
+    const cr = String((carrier === undefined ? getVal(it, 'carrier') : carrier) || '').replace(/[\s　]/g, '');
+    if (cr !== '西濃' && cr !== '佐川') return { val: '無', why: '丸節は段ボールなし' };
+  }
   if (String(getVal(it, field)) === '有') return { val: '有', why: 'すでに「有」が入っています' };
   const m = sealMasterFor(getVal(it, 'customer'));
   if (m) return { val: (field === 'seal' ? m.seal : m.danball) ? '有' : '無', why: 'シール・段ボール表の「' + m.name + '」より' };
