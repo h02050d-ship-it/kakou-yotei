@@ -2597,13 +2597,21 @@ function onMarkToggle(el){
   saveField(key, f, newVal);
 }
 
-// 製造完了(9)・未出荷で納品書がまだの行（📄印なし）。EC行（ネット/楽天/ヤフ）は自動納品書・910mm未満はカットサンプルなので対象外
+// 製造完了(9)・未出荷で納品書がまだの行（📄印なし）。楽天/ヤフはモールの伝票なので対象外・910mm未満はカットサンプルなので対象外
+// ネットの行は配送(西濃・佐川・内藤・引取・自社)に関係なく、製造完了で「実際」に束数(数字)が入ったら対象（2026-12-09 本人指示）
+//   ※手で納品書を作ると出荷完了(archived=1)になるので、発送時の自動納品書(net_auto)とは二重にならない
 function needsNouhin(it) {
   if (!it || it.archived === '1') return false;
   const ord = parseInt(getVal(it, 'order'), 10);
   if (isNaN(ord) || ord < 9 || isOrdNg(it)) return false;
   if (String(getVal(it, 'nouhin_pre')) === '1') return false;
-  if (/ネット|楽天|ヤフ/.test(String(it.customer || ''))) return false;
+  const cust = String(it.customer || '');
+  if (/楽天|ヤフ/.test(cust)) return false;
+  if (/ネット/.test(cust)) {
+    if (String(getVal(it, 'auto_nouhin')) === '1') return false;
+    const act = parseFloat(String(getVal(it, 'actual') == null ? '' : getVal(it, 'actual')).replace(/,/g, ''));
+    if (!(act > 0)) return false;
+  }
   const sampleLen = parseInt(getVal(it, 'length'), 10);
   return !(sampleLen && sampleLen < SAMPLE_MAX_LEN);
 }
@@ -2614,7 +2622,7 @@ function isArchived(key) {
 function onArchive(key) {
   const it = allItems.find(i => itemKey(i) === key);
   if (!it) return;
-  // 納品書未作成（📄印なし）の市場・手入力行は確認。EC行（ネット/楽天/ヤフ）は自動納品書があるので対象外・長さ910mm未満(300mm等)はカットサンプル＝納品書なし
+  // 納品書未作成（📄印なし）の市場・手入力・ネット行は確認。楽天/ヤフはモール伝票なので対象外・長さ910mm未満(300mm等)はカットサンプル＝納品書なし
   if (needsNouhin(it)) {
     if (!confirm('納品書が未作成のようです（📄印なし）。出荷完了にしますか？')) return;
   }
