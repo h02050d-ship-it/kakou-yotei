@@ -271,9 +271,10 @@
     cursor: pointer; white-space: nowrap; text-align: center;
   }
   .cdrop-opt:hover { background: #e3f2fd; }
-  .yama-act { display: flex; align-items: stretch; gap: 2px; }
-  .yama-act .yama-tap { flex: 1; cursor: pointer; white-space: nowrap; }
-  .yama-act .yama-more { flex: 0 0 auto; padding: 0 4px; color: #888; font-size: 13px; cursor: pointer; }
+  /* ▾はセル右端に重ねる＝「-」「40×3」はセル全体の中央に揃う（12/09） */
+  .yama-act { position: relative; height: 100%; }
+  .yama-act .yama-tap { display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0 16px; cursor: pointer; white-space: nowrap; }
+  .yama-act .yama-more { position: absolute; top: 0; right: 0; bottom: 0; width: auto; height: auto; padding: 0 3px; color: #888; font-size: 13px; cursor: pointer; }
   #yama-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #333; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 16px; z-index: 9999; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
   #yama-toast button { margin-left: 14px; background: #fff; color: #c0392b; border: 0; border-radius: 4px; padding: 4px 12px; font-weight: 700; font-size: 15px; cursor: pointer; }
   .cdrop-opt.cdrop-cur { background: #1a73e8; color: #fff !important; }
