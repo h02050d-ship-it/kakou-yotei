@@ -738,7 +738,7 @@ function saveItem(it) {
   if (it.customer) it.customer = normCustomerName(it.customer);
   const data = {};
   ['_uid','order','customer','hinmei','grade','thickness','width','length','qty','planned','actual',
-   'seal','danball','ryoutan','tosou','zaiko','zaiko_qty','zaiko_at','humanchk','carrier','due','stock_minus','ord_base','ec_logged','dblcheck','kessoku_jun','remark','important_note','nouhin_biko','tokka','soryo','archived','archived_at','completed_at','shk_sent','ship_ok','setup_done','nouhin_pre','nouhin_pre_at','manual','chaku','chaku_kbn','due_kbn','due_mail','due_mail_at','nouki_renraku'].forEach(f => {
+   'seal','danball','ryoutan','tosou','zaiko','zaiko_qty','zaiko_at','humanchk','carrier','due','stock_minus','ord_base','ec_logged','dblcheck','kessoku_jun','remark','important_note','nouhin_biko','tokka','soryo','net_tanka','net_soryo','net_total','net_name','archived','archived_at','completed_at','shk_sent','ship_ok','setup_done','nouhin_pre','nouhin_pre_at','manual','chaku','chaku_kbn','due_kbn','due_mail','due_mail_at','nouki_renraku'].forEach(f => {
     data[f] = (it[f] !== undefined && it[f] !== '') ? it[f] : null;   // 空は削除(null)
   });
   // set(丸ごと)ではなく update(既知の項目だけ)にする。古いキャッシュ版ページ(SWRで更新直後は旧版が1回出る)が
@@ -2798,6 +2798,7 @@ function openRowMenu(btn, key, ev) {
     `<button onclick="rowMenuCopy()">📋 コピー</button>` +
     `<button class="rm-note" onclick="rowMenuNote()">⚠️ 忘れちゃいけないメモ</button>` +
     `<button class="rm-biko" onclick="rowMenuBiko()">📝 納品書の備考（発注No）${_it && getVal(_it,'nouhin_biko') ? '（' + String(getVal(_it,'nouhin_biko')).replace(/[&<>"]/g,'') + '）' : ''}</button>` +
+    (_it && /ネット/.test(String(_it.customer||'')) ? `<button class="rm-tokka" onclick="rowMenuNet()">🧾 ネット金額・宛名${getVal(_it,'net_tanka')?`（税込${Number(getVal(_it,'net_tanka')).toLocaleString()}円/束）`:''}</button>` : '') +
     `<button class="rm-tokka" onclick="rowMenuTokka()">💴 特価設定${_tk?`（${Number(_tk).toLocaleString()}円）`:''}</button>` +
     `<button class="rm-setup" onclick="rowMenuChaku()">📅 着日指定${_ck?`（${_ck}）`:''}</button>` +
     nkBtn +
@@ -2949,6 +2950,40 @@ function rowMenuBiko() {
   saveField(key, 'nouhin_biko', /^発注No\.?$/.test(s) ? '' : s);
 }
 // 今回のみの特価（円/束）。納品書作成時にこの単価が自動反映される（価格表・DBの単価記憶は触らない）
+// ===== ネット金額・宛名（🧾 行メニュー・2026-12-09）=====
+// ネット注文の 税込単価(円/束)・送料(税込)・振込額(税込)・納品書の宛名 を行に入れる。
+// 納品書ツールを開いた時に 単価(税別=税込÷1.1)・運賃・宛名 が最初から入り、振込額との確認がポップアップで出る。
+// 同じフィールドは発送時の自動納品書(納品書GAS net_auto)も使う。
+function rowMenuNet() {
+  const key = rowMenuKey;
+  const it = allItems.find(i => itemKey(i) === key);
+  closeRowMenu();
+  if (!it) return;
+  const num = v => { const n = parseFloat(String(v).replace(/[,，円\s]/g, '')); return isNaN(n) ? null : n; };
+  const t = prompt('税込の単価（円/束）を入力してください。\n例: 12800\n（空にしてOKで解除）', getVal(it, 'net_tanka'));
+  if (t === null) return;
+  const tn = num(t);
+  if (t.trim() !== '' && !(tn > 0)) { alert('単価は正の数字で入力してください'); return; }
+  if (tn && (tn < 1000 || tn > 60000) && !confirm(`税込単価 ${tn.toLocaleString()}円は桁が違いませんか？（束単価）\nこのまま設定しますか？`)) return;
+  const sr = prompt('送料（税込・円）を入力してください。引取・送料なしは 0\n（空にしてOKで未設定）', getVal(it, 'net_soryo'));
+  if (sr === null) return;
+  const srn = num(sr);
+  if (sr.trim() !== '' && (srn === null || srn < 0)) { alert('送料は0以上の数字で入力してください'); return; }
+  const bunsu = (() => { const a = num(getVal(it, 'actual')); if (a > 0) return a; const p = num(getVal(it, 'planned')); return p > 0 ? p : 0; })();
+  const guess = tn && bunsu ? tn * bunsu + (srn || 0) : '';
+  const tt = prompt('振込額（税込・円）を入力してください。\n単価×束数＋送料＝' + (guess ? guess.toLocaleString() + '円' : '（計算できません）') + '\n（空にしてOKで未設定）', getVal(it, 'net_total') || (guess ? String(guess) : ''));
+  if (tt === null) return;
+  const ttn = num(tt);
+  if (tt.trim() !== '' && !(ttn > 0)) { alert('振込額は正の数字で入力してください'); return; }
+  const defName = getVal(it, 'net_name') || String(it.customer || '').replace(/^ネット\s*/, '');
+  const nm = prompt('納品書の宛名を入力してください（「様」は不要）。\n例: 貸別荘NAMISA', defName);
+  if (nm === null) return;
+  it.net_tanka = tn ? String(tn) : '';
+  it.net_soryo = sr.trim() === '' ? '' : String(srn);
+  it.net_total = ttn ? String(ttn) : '';
+  it.net_name = nm.trim();
+  saveItem(it);
+}
 function rowMenuTokka() {
   const key = rowMenuKey;
   const it = allItems.find(i => itemKey(i) === key);
@@ -3994,15 +4029,24 @@ function buildNouhin(en){
         qty: done ? (qty!=null?qty:(pln!=null?pln:'')) : (pln!=null?pln:(qty!=null?qty:''))
       };
       if (tokka!=null && tokka>0) o.price = tokka;   // ⋯メニューの特価設定＝今回のみの単価
+      else { const nt = num(it.net_tanka); if (nt!=null && nt>0) { o.price = Math.round(nt/1.1); o._net = nt; } }   // ネット金額(税込/束)→税別（2026-12-09）
       return o;
     });
-  const data = { mode:'納品書', customer: fullName(custAbbrev), taxrate:10, items };
+  // ネット注文は「ネット○○」のままにせず、⋯メニューの宛名(net_name)か「ネット」を外した名前にする（2026-12-09）
+  const isNet = /^ネット/.test(String(custAbbrev||'').trim());
+  const netName = isNet ? (rows.map(it=>String(it.net_name||'').trim()).find(v=>v) || String(custAbbrev).trim().replace(/^ネット\s*/,'')) : '';
+  const data = { mode:'納品書', customer: isNet ? netName : fullName(custAbbrev), taxrate:10, items };
+  const netMsgs = items.filter(o=>o._net).map(o=>
+    `ネット金額: ${[o.name,o.grade,o.l?o.l+'mm':''].filter(Boolean).join(' ')} 税込${o._net.toLocaleString()}円/束 → 税別${o.price.toLocaleString()}円で入れました`);
+  items.forEach(o=>{ delete o._net; });
   // 配送列の入力があれば納品書の配送業者へ（略称→納品書側の正式名）
   const CARRIER_FULL = {'内藤':'内藤運輸','西濃':'西濃運輸','佐川':'佐川急便'};
   const carRaw = rows.map(it=>String(it.carrier||'').trim()).find(v=>v) || '';
   if (carRaw) data.carrier = CARRIER_FULL[carRaw] || carRaw;
   // ⋯メニューの送料設定 → 納品書の「運賃(税抜)」へ。複数行にあれば合算
-  const freight = rows.reduce((a,it)=>{ const v=num(it.soryo); return a + ((v!=null&&v>0)?v:0); },0);
+  let freight = rows.reduce((a,it)=>{ const v=num(it.soryo); return a + ((v!=null&&v>0)?v:0); },0);
+  // ネット金額の送料(税込)→税別。送料設定(soryo)が無い時だけ。同じ注文の行に同じ送料が入っていても1回だけ数える
+  if (isNet && !(freight>0)) { const ns = rows.map(it=>num(it.net_soryo)).find(v=>v!=null&&v>0); if (ns) freight = Math.round(ns/1.1); }
   if (freight>0) data.freight = freight;
   // Firebaseキーも渡す（納品書の確定でこの分を出荷完了化できるように）
   data.keys = rows.map(it=> itemKey(it).replace(/[.#$/\[\]]/g,'_'));
@@ -4012,6 +4056,13 @@ function buildNouhin(en){
   if (preN>0) data.preCount = preN;
   // 「⋯」メニューで登録した「忘れちゃいけないメモ」も渡す（納品書側でポップアップ表示、重複除去）
   const notes = [...new Set(rows.map(it=>String(it.important_note||'').trim()).filter(Boolean))];
+  // ネット金額: 税込単価→税別に直したこと・振込額を確認ポップアップに出す（税別×10%の計算で数円ずれることがある）
+  if (isNet) {
+    notes.push(...netMsgs);
+    const nt = rows.map(it=>num(it.net_total)).find(v=>v!=null&&v>0);
+    if (nt) notes.push(`振込額（税込）${nt.toLocaleString()}円。納品書の合計と数円違う時は確認してください`);
+    else if (netMsgs.length) notes.push('振込額（税込）が未登録です（⋯メニュー「🧾 ネット金額・宛名」）');
+  }
   if (notes.length) data.notes = notes;
   // 備考の【…】＝納品書の備考欄に印字する文言（例【杉本様分】→納品書備考「杉本様分」→確定でDB備考に保存→請求書の備考にも自動転記・2026-09-08）
   // 【…】が無くても「杉本様分」のような「○○様分」は拾う（例: 備考「請求書は杉本様分と入れる」→ 納品書備考「杉本様分」）
@@ -4025,7 +4076,7 @@ function buildNouhin(en){
   const bikoAll = [...new Set(bikoTexts)];
   if (bikoAll.length) data.remarks = bikoAll.join('　');
   // 特価設定の明細一覧（納品書側で「特価で単価設定済み」ポップアップに使う）
-  const tokkaMsgs = [...new Set(items.filter(o=>o.price!=null).map(o=>
+  const tokkaMsgs = [...new Set(items.filter((o,i)=>o.price!=null && (num(rows[i].tokka)||0)>0).map(o=>   // ネット金額の単価は特価扱いにしない（別ポップアップ）
     [o.name, o.grade, o.l?o.l+'mm':''].filter(Boolean).join(' ') + '：' + o.price.toLocaleString() + '円/束'))];
   if (tokkaMsgs.length) data.tokka = tokkaMsgs;
   // 出荷日（due・複数日はカンマ区切り）＝納品書側で日付と違えば確認ポップアップ（2026-10-26）
