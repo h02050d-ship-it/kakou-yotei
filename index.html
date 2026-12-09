@@ -271,6 +271,11 @@
     cursor: pointer; white-space: nowrap; text-align: center;
   }
   .cdrop-opt:hover { background: #e3f2fd; }
+  .yama-act { display: flex; align-items: stretch; gap: 2px; }
+  .yama-act .yama-tap { flex: 1; cursor: pointer; white-space: nowrap; }
+  .yama-act .yama-more { flex: 0 0 auto; padding: 0 4px; color: #888; font-size: 13px; cursor: pointer; }
+  #yama-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #333; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 16px; z-index: 9999; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+  #yama-toast button { margin-left: 14px; background: #fff; color: #c0392b; border: 0; border-radius: 4px; padding: 4px 12px; font-weight: 700; font-size: 15px; cursor: pointer; }
   .cdrop-opt.cdrop-cur { background: #1a73e8; color: #fff !important; }
   .cdrop-opt.cdrop-other { color: #888; font-weight: 500; font-size: 14px; border-top: 1px solid #eee; }
 
@@ -941,6 +946,79 @@ const QTY_BY_LENGTH = {'910':['20','40'],'1820':['10'],'2000':['8'],'3000':['10'
 function qtyOptsFor(it){ return QTY_BY_LENGTH[String(getVal(it,'length'))] || ['-','8','10','20','40','2']; }
 const numOpts = ['-',...Array.from({length:54},(_,i)=>String(i+1))];
 const actualOpts = [...numOpts,'配送確認','注文確定','支払確認','塗装中'];
+// ===== 1山の束数(yama)を持つ行＝複数山を1行にまとめた行（2026-12-09 かつら 40×7）=====
+// planned/actual の中身は合計束数のまま（加工時間・段数・他ツールの集計は今まで通り）。表示だけ「40×7」「40×3+25」。
+// 実際の欄はワンタップで次の山を記録（数秒の取消付き）、右の▾で別の数量。yama の無い行は従来どおり。
+function yamaSize(it){ const y = parseInt(getVal(it,'yama'), 10); return isNaN(y) || y <= 0 ? 0 : y; }
+function yamaDisp(v, y){
+  const n = parseInt(v, 10);
+  if (!y || isNaN(n)) return (v === '' || v == null) ? '-' : String(v);
+  if (n <= 0) return '0';
+  const q = Math.floor(n / y), r = n % y;
+  return q === 0 ? String(r) : (r ? `${y}×${q}+${r}` : `${y}×${q}`);
+}
+function yamaCells(it, k){
+  const y = yamaSize(it), p = parseInt(getVal(it,'planned'), 10) || 0;
+  const av = String(getVal(it,'actual') || '');
+  const e = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  // 予定: ▾で「40×1〜40×(予定+2)」、その他で合計束数を直接
+  const pOpts = [], pLabels = {};
+  const pMax = Math.max(Math.ceil(p / y) + 2, 1);
+  for (let i = 1; i <= pMax; i++) { pOpts.push(String(y * i)); pLabels[String(y * i)] = `${y}×${i}`; }
+  if (p && !pOpts.includes(String(p))) { pOpts.push(String(p)); pLabels[String(p)] = yamaDisp(p, y); }
+  cdropData[k + ' planned'] = { opts: pOpts, labels: pLabels, cur: String(p), otherLabel: 'その他（合計束数を入力）...', colorMap: null };
+  // 実際: ▾で「-（未着手）」「40×1〜」「予定と同じ（端数込み）」
+  const aOpts = ['-'], aLabels = {'-':'-（未着手に戻す）'};
+  for (let i = 1; y * i < p; i++) { aOpts.push(String(y * i)); aLabels[String(y * i)] = `${y}×${i}`; }
+  if (p) { aOpts.push(String(p)); aLabels[String(p)] = yamaDisp(p, y) + '（全部）'; }
+  cdropData[k + ' actual'] = { opts: aOpts, labels: aLabels, cur: av, otherLabel: 'その他（終わった合計束数を入力）...', colorMap: null };
+  const pTitle = `1山${y}束×${Math.floor(p / y)}山${p % y ? '＋' + (p % y) + '束' : ''}＝合計${p}束`;
+  const aNum = parseInt(av, 10);
+  const doneAll = p && !isNaN(aNum) && aNum >= p;
+  return {
+    planned: `<div class="sel cdrop bnum" tabindex="0" data-key="${e(k)}" data-field="planned" onclick="openCDrop(this,event)" title="${e(pTitle)}">${e(yamaDisp(p, y))}</div>`,
+    actual: `<div class="yama-act"><div class="sel bnum yama-tap" data-key="${e(k)}" onclick="onYamaTap(this,event)" title="${doneAll ? '全部終わっています（変更は右の▾）' : 'タップで次の山（+' + y + '束）を記録'}">${e(isNaN(aNum) ? '-' : yamaDisp(aNum, y))}</div>`
+          + `<div class="sel cdrop yama-more" tabindex="0" data-key="${e(k)}" data-field="actual" onclick="openCDrop(this,event)" title="別の数量を選ぶ">▾</div></div>`
+  };
+}
+const yamaTapAt = {};
+function onYamaTap(el, ev){
+  if (ev){ ev.stopPropagation(); ev.preventDefault(); }
+  closeCDrop();
+  const key = el.dataset.key;
+  const it = allItems.find(i => itemKey(i) === key);
+  if (!it || !liveLoaded) { if (!liveLoaded) alert('サーバーと同期中です。数秒待ってからもう一度お試しください。'); return; }
+  const now = Date.now();
+  if (yamaTapAt[key] && now - yamaTapAt[key] < 800) return;   // 連打で2山進まないように
+  yamaTapAt[key] = now;
+  const y = yamaSize(it), p = parseInt(getVal(it,'planned'), 10) || 0;
+  const cur = parseInt(getVal(it,'actual'), 10);
+  const a = isNaN(cur) ? 0 : cur;
+  if (p && a >= p) { yamaToast('全部終わっています（直すときは右の▾）', null); return; }
+  let next = (Math.floor(a / y) + 1) * y;
+  if (p && next > p) next = p;
+  const snap = { actual: it.actual, order: it.order, completed_at: it.completed_at, archived: it.archived, archived_at: it.archived_at };
+  onGenSelChange({ value: String(next), dataset: { key, field: 'actual' } });
+  yamaToast(`${yamaDisp(next, y)} を記録しました`, () => {
+    const it2 = allItems.find(i => itemKey(i) === key);
+    if (!it2) return;
+    Object.keys(snap).forEach(f => { it2[f] = snap[f] === undefined ? '' : snap[f]; });
+    saveItem(it2);
+    render();
+  });
+}
+function yamaToast(msg, undo){
+  const old = document.getElementById('yama-toast'); if (old) old.remove();
+  const d = document.createElement('div'); d.id = 'yama-toast';
+  d.textContent = msg;
+  if (undo) {
+    const b = document.createElement('button'); b.textContent = '取消';
+    b.onclick = ev => { ev.stopPropagation(); d.remove(); undo(); };
+    d.appendChild(b);
+  }
+  document.body.appendChild(d);
+  setTimeout(() => { if (d.parentNode) d.remove(); }, 6000);
+}
 // 自前ドロップダウン用のオプション保管（描画ごとに更新）。ネイティブselectは画面下端で
 // 上向きに開くため、常に下方向へ開く独自ドロップダウンに置き換えている。
 const cdropData = {};
@@ -974,15 +1052,15 @@ function openCDrop(el, ev){
   menu.className = 'cdrop-menu';
   const addOpt = (val, label, extraCls) => {
     const o = document.createElement('div');
-    o.className = 'cdrop-opt' + (extraCls || '') + (String(val) === cur ? ' cdrop-cur' : '');
+    o.className = 'cdrop-opt' + (extraCls || '') + ((String(val) === cur || (data.cur != null && String(val) === String(data.cur))) ? ' cdrop-cur' : '');
     o.textContent = label;
     const c = data.colorMap && data.colorMap[val];
     if (c){ o.style.color = c; o.style.fontWeight = '700'; }
     o.addEventListener('click', ev2 => { ev2.stopPropagation(); closeCDrop(); chooseCDrop(el, val); });
     menu.appendChild(o);
   };
-  data.opts.forEach(v => addOpt(v, v));
-  addOpt('__other__', 'その他...', ' cdrop-other');
+  data.opts.forEach(v => addOpt(v, (data.labels && data.labels[v]) || v));
+  addOpt('__other__', data.otherLabel || 'その他...', ' cdrop-other');
   document.body.appendChild(menu);
   const r = el.getBoundingClientRect();
   menu.style.top = Math.round(r.bottom) + 'px';            // 常にセルの下に開く
@@ -1085,6 +1163,7 @@ function cellRenderers(it, sz) {
     actOpts = actualOpts;
   }
 
+  const ym = yamaSize(it) ? yamaCells(it, k) : null;   // 複数山をまとめた行（かつら 40×7 等）
   const rc = rowCalc(it);
   // 段数: クリックで「在庫から何束引くか」を選ぶプルダウン（0〜束数）
   let stackHtml = '<span class="rc-val">-</span>';
@@ -1119,10 +1198,10 @@ function cellRenderers(it, sz) {
     width: genSel(it,'width',['120','150'],sz,'dim'),
     length: genSel(it,'length',['-','910','1820','2000','3000','4000','300'],sz,'dim'),
     qty: genSel(it,'qty',qtyOptsFor(it),sz,''),
-    planned: genSel(it,'planned',numOpts,sz,'bnum'),
+    planned: ym ? ym.planned : genSel(it,'planned',numOpts,sz,'bnum'),
     actual: (String(k).startsWith('od_') && getVal(it,'humanchk') !== '1')
       ? `<div class="sel cdrop bnum" style="cursor:default">内容確認</div>`
-      : genSel(it,'actual',actOpts,sz,'bnum'),
+      : (ym ? ym.actual : genSel(it,'actual',actOpts,sz,'bnum')),
     seal: `<div class="mark-toggle mt-seal ${getVal(it,'seal')==='有'?'on':''}" data-key="${k}" data-field="seal" onclick="onSealToggle(this)">${getVal(it,'seal')==='有'?'シ':''}</div>`,
     danball: `<div class="mark-toggle mt-danball ${getVal(it,'danball')==='有'?'on':''}" data-key="${k}" data-field="danball" onclick="onSealToggle(this)">${getVal(it,'danball')==='有'?'段':''}</div>`,
     ryoutan: `<div class="mark-toggle mt-kiri ${getVal(it,'ryoutan')==='1'?'on':''}" data-key="${k}" data-field="ryoutan" onclick="onMarkToggle(this)">${getVal(it,'ryoutan')==='1'?'切':''}</div>`,
@@ -1359,8 +1438,8 @@ function render() {
         <td>${e2(getVal(it,'width'))}</td>
         <td>${e2(getVal(it,'length'))}</td>
         <td>${e2(getVal(it,'qty'))}</td>
-        <td>${e2(getVal(it,'planned'))}</td>
-        <td>${e2(getVal(it,'actual'))||'-'}</td>
+        <td>${e2(yamaSize(it) ? yamaDisp(getVal(it,'planned'), yamaSize(it)) : getVal(it,'planned'))}</td>
+        <td>${e2(yamaSize(it) ? (getVal(it,'actual') ? yamaDisp(getVal(it,'actual'), yamaSize(it)) : '') : getVal(it,'actual'))||'-'}</td>
         <td>${getVal(it,'seal')==='有'?'有':''}</td>
         <td>${getVal(it,'danball')==='有'?'有':''}</td>
         <td>${getVal(it,'ryoutan')==='1'?'有':''}</td>
