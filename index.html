@@ -1901,6 +1901,8 @@ function onLengthSet(key, val) {
 function autoCarrier(key) {
   const it = allItems.find(i => itemKey(i) === key);
   if (!it || !/ネット|楽天|ヤフ/.test(String(getVal(it,'customer')))) return;
+  // 引取・自社配送と決まっている行は上書きしない（12/09 武田様=引取を「ネット武田」にすると西濃へ変わってしまうため）
+  if (/^(引取|自社)$/.test(String(getVal(it,'carrier')).trim())) return;
   const len = String(getVal(it,'length'));
   const carrier = len === '910' ? '佐川' : (['1820','3000','4000'].includes(len) ? '西濃' : '');
   if (carrier && getVal(it,'carrier') !== carrier) { saveField(key, 'carrier', carrier); seinoNoSeal(key, carrier); }
