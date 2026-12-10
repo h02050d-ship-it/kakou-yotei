@@ -552,6 +552,17 @@
     .tbl-seizou tbody tr td.cust { background: #fff; }
     .tbl-seizou tbody tr:nth-child(even) td.cust { background: #fff8f0; }
     .tbl-kanryo tbody tr td.cust { background: #fafafa; }
+    /* 「実際」列も取引先のすぐ右に固定（--act-left はJSが実測・2026-12-10 本人） */
+    .table-scroll table th[data-col="actual"],
+    .table-scroll table td.actc {
+      position: sticky; left: var(--act-left, 0px); z-index: 2;
+      box-shadow: 1px 0 0 #e0e0e0, -1px 0 0 #e0e0e0;
+    }
+    .tbl-kessoku tbody tr td.actc { background: #fff; }
+    .tbl-kessoku tbody tr:nth-child(even) td.actc { background: #fff8f8; }
+    .tbl-seizou tbody tr td.actc { background: #fff; }
+    .tbl-seizou tbody tr:nth-child(even) td.actc { background: #fff8f0; }
+    .tbl-kanryo tbody tr td.actc { background: #fafafa; }
 
     /* ヘッダーは2段組み: 1段目=タイトル+ボタン / 2段目=予想加工時間（横スクロール可） */
     .header { flex-wrap: wrap; padding: 6px 10px; row-gap: 4px; }
@@ -1008,6 +1019,34 @@ function onYamaTap(el, ev){
     render();
   });
 }
+// スマホ: 実際セルをタップ＝予定と同じ数量を入れる（2026-12-10 本人）
+// 入るのは実際が「-」か予定未満の数字の時だけ。予定と同じ以上・配送確認等の状態・予定なしは従来どおり一覧が開く。
+// 違う数にしたい時は、入った後にもう一度タップ（一覧が開く）。PCは従来どおり一覧。
+const actTapAt = {};
+function onActTap(el, ev){
+  if (!window.matchMedia('(max-width: 767px)').matches) return openCDrop(el, ev);
+  const key = el.dataset.key;
+  const it = allItems.find(i => itemKey(i) === key);
+  const p = it ? (parseInt(getVal(it,'planned'), 10) || 0) : 0;
+  const raw = it ? String(getVal(it,'actual') == null ? '' : getVal(it,'actual')).trim() : '';
+  const fill = p > 0 && (raw === '' || raw === '-' || (/^\d+$/.test(raw) && parseInt(raw, 10) < p));
+  if (!fill) return openCDrop(el, ev);
+  if (ev){ ev.stopPropagation(); ev.preventDefault(); }
+  closeCDrop();
+  if (!liveLoaded) { alert('サーバーと同期中です。数秒待ってからもう一度お試しください。'); return; }
+  const now = Date.now();
+  if (actTapAt[key] && now - actTapAt[key] < 800) return;   // 2度押しで一覧が開かないように
+  actTapAt[key] = now;
+  const snap = { actual: it.actual, order: it.order, completed_at: it.completed_at, archived: it.archived, archived_at: it.archived_at };
+  onGenSelChange({ value: String(p), dataset: { key, field: 'actual' } });
+  yamaToast(`実際に ${p} を入れました`, () => {
+    const it2 = allItems.find(i => itemKey(i) === key);
+    if (!it2) return;
+    Object.keys(snap).forEach(f => { it2[f] = snap[f] === undefined ? '' : snap[f]; });
+    saveItem(it2);
+    render();
+  });
+}
 function yamaToast(msg, undo){
   const old = document.getElementById('yama-toast'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'yama-toast';
@@ -1202,7 +1241,7 @@ function cellRenderers(it, sz) {
     planned: ym ? ym.planned : genSel(it,'planned',numOpts,sz,'bnum'),
     actual: (String(k).startsWith('od_') && getVal(it,'humanchk') !== '1')
       ? `<div class="sel cdrop bnum" style="cursor:default">内容確認</div>`
-      : (ym ? ym.actual : genSel(it,'actual',actOpts,sz,'bnum')),
+      : (ym ? ym.actual : genSel(it,'actual',actOpts,sz,'bnum').replace('onclick="openCDrop(this,event)"', 'onclick="onActTap(this,event)"')),
     seal: `<div class="mark-toggle mt-seal ${getVal(it,'seal')==='有'?'on':''}" data-key="${k}" data-field="seal" onclick="onSealToggle(this)">${getVal(it,'seal')==='有'?'シ':''}</div>`,
     danball: `<div class="mark-toggle mt-danball ${getVal(it,'danball')==='有'?'on':''}" data-key="${k}" data-field="danball" onclick="onSealToggle(this)">${getVal(it,'danball')==='有'?'段':''}</div>`,
     ryoutan: `<div class="mark-toggle mt-kiri ${getVal(it,'ryoutan')==='1'?'on':''}" data-key="${k}" data-field="ryoutan" onclick="onMarkToggle(this)">${getVal(it,'ryoutan')==='1'?'切':''}</div>`,
@@ -1230,6 +1269,7 @@ function buildRow(it, sz, cols, opts) {
   const wrap = (col) => {
     if (col === 'customer' || col === 'remark') return r[col];
     const classes = [];
+    if (col === 'actual') classes.push('actc');   // スマホで左固定する目印
     if (isZaiko && col === 'actual') classes.push('zaiko-on');
     if (isZaikoPart && col === 'actual') classes.push('zaiko-part');
     if (isRyoutan && col === 'length') classes.push('ryoutan-on');
@@ -1470,15 +1510,25 @@ function render() {
 function applyStickyCust() {
   const on = window.matchMedia('(max-width: 767px)').matches;
   document.querySelectorAll('.table-scroll table').forEach(tbl => {
-    if (!on) { tbl.style.removeProperty('--cust-left'); return; }
-    const th = tbl.querySelector('th[data-col="customer"]');
-    if (!th) { tbl.style.removeProperty('--cust-left'); return; }
-    let left = 0;
-    for (const sib of th.parentNode.children) {
-      if (sib === th) break;
-      left += sib.getBoundingClientRect().width;
+    tbl.style.removeProperty('--cust-left');
+    tbl.style.removeProperty('--act-left');
+    if (!on) return;
+    // 取引先・実際の2列を固定。1本目は左にある列幅の合計、2本目は1本目の右端に付ける
+    // （実際が取引先より左に並べ替えられていても順番どおりに積む）
+    const headRow = tbl.querySelector('thead tr');
+    if (!headRow) return;
+    const VAR = { customer: '--cust-left', actual: '--act-left' };
+    let left = 0, prevSticky = null;
+    for (const th of headRow.children) {
+      const c = th.dataset.col;
+      if (VAR[c]) {
+        const pos = prevSticky ? prevSticky.left + prevSticky.w : left;
+        const w = th.getBoundingClientRect().width;
+        tbl.style.setProperty(VAR[c], Math.round(pos) + 'px');
+        prevSticky = { left: pos, w };
+      }
+      left += th.getBoundingClientRect().width;
     }
-    tbl.style.setProperty('--cust-left', Math.round(left) + 'px');
   });
 }
 window.addEventListener('resize', applyStickyCust);
