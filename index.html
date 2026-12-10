@@ -563,6 +563,10 @@
     .tbl-seizou tbody tr td.actc { background: #fff; }
     .tbl-seizou tbody tr:nth-child(even) td.actc { background: #fff8f0; }
     .tbl-kanryo tbody tr td.actc { background: #fafafa; }
+    /* 加工NG行はセル単位で薄くしているので、固定セルだけは不透明にして中身を薄くする（後ろの列が透けないように） */
+    .tbl-seizou tr.ng-row td.cust, .tbl-seizou tr.ng-row td.actc { opacity: 1; }
+    .tbl-seizou tr.ng-row td.cust { color: #c2c2c2; }
+    .tbl-seizou tr.ng-row td.actc > * { opacity: .4; }
 
     /* ヘッダーは2段組み: 1段目=タイトル+ボタン / 2段目=予想加工時間（横スクロール可） */
     .header { flex-wrap: wrap; padding: 6px 10px; row-gap: 4px; }
