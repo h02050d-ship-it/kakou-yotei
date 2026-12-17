@@ -80,7 +80,7 @@
   .due-cell-today .chaku-disp { color: #ffe0b2; }
   .due-kbn-disp { flex-basis: 100%; text-align: center; font-size: 10px; font-weight: 800; color: #00695c; line-height: 1.15; white-space: nowrap; }
   .due-cell-today .due-kbn-disp { color: #fff; }
-  .due-kbn { display: flex; gap: 10px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed #ddd; font-size: 12px; font-weight: 700; color: #444; }
+  .due-kbn { display: flex; gap: 8px; white-space: nowrap; margin-top: 8px; padding-top: 6px; border-top: 1px dashed #ddd; font-size: 12px; font-weight: 700; color: #444; }
   .due-kbn label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
   .due-kbn input[type="checkbox"] { width: 16px; height: 16px; }
   .rowmenu-pop button.rm-seino { color: #e65100; }
@@ -2457,8 +2457,8 @@ function todayBizMinutes(endMin) {
   if (!isWorkDay(now)) return 0;
   return bizMinutesFrom(now.getHours() * 60 + now.getMinutes(), endMin);
 }
-// 出荷の時間帯「午前」＝出荷日当日は12時まで（例: 12時に引取に来る・2026-12-10 本人「12時に来るなら半営業日」）。それ以外は16時まで
-function dueEndMin(kbn) { return kbn === '午前' ? 12 * 60 : BIZ_END_H * 60; }
+// 出荷の時間帯「午前」「お昼」＝出荷日当日は12時まで（例: 12時に引取に来る・2026-12-10 本人「12時に来るなら半営業日」）。それ以外は16時まで
+function dueEndMin(kbn) { return (kbn === '午前' || kbn === 'お昼') ? 12 * 60 : BIZ_END_H * 60; }
 function dueBizLeft(iso, kbn) {   // 戻り値＝使える分数。過去日・不正は null
   const n = dueOffsetDays(iso);
   if (n === null || n < 0) return null;
@@ -2499,8 +2499,8 @@ function fmtDue(v) {
     return (d.getMonth()+1) + '/' + d.getDate() + DUE_WD[d.getDay()];
   }).join(' or ');
 }
-// 出荷日の時間帯（任意）: 午前／午後／夕方以降。出荷日の下に小さく表示（due自体の形式は変えない＝GAS側は影響なし）
-const DUE_KBNS = ['午前', '午後', '夕方以降'];
+// 出荷日の時間帯（任意）: 午前／お昼（12時ごろ・2026-12-17 本人指示）／午後／夕方以降。出荷日の下に小さく表示（due自体の形式は変えない＝GAS側は影響なし）
+const DUE_KBNS = ['午前', 'お昼', '午後', '夕方以降'];
 function dueKbnDispHtml(it) {
   const k = String(getVal(it, 'due_kbn') || '');
   return DUE_KBNS.includes(k) ? '<div class="due-kbn-disp" title="出荷の時間帯">' + k + '</div>' : '';
@@ -2531,7 +2531,7 @@ function dueDispHtml(v, it) {
     const kbn = String((it && getVal(it, 'due_kbn')) || '');
     arr.forEach(s => { const x = dueBizLeft(s, kbn); if (x !== null) left = (left === null) ? x : Math.min(left, x); });
     const lab = left === null ? '' : fmtBizLeft(left);
-    if (lab) html += '<div class="due-biz" title="出荷日の16時（時間帯が午前なら12時）までに使える時間（8時〜16時・休憩10時15分/12時45分/15時15分を除く・1営業日＝6時間45分・1時間単位で四捨五入）">' + lab + '</div>';
+    if (lab) html += '<div class="due-biz" title="出荷日の16時（時間帯が午前・お昼なら12時）までに使える時間（8時〜16時・休憩10時15分/12時45分/15時15分を除く・1営業日＝6時間45分・1時間単位で四捨五入）">' + lab + '</div>';
   }
   return html;
 }
