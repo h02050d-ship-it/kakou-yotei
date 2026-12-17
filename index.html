@@ -65,6 +65,9 @@
     cursor: pointer; display: flex; align-items: center; gap: 4px;
   }
   .btn:active { background: rgba(255,255,255,.35); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  #undoBtn { white-space: nowrap; }
+  #undoBtn:not(:disabled) { background: #fff; color: #bf360c; font-weight: 700; }
 
   .main { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; }
   .main-content { flex-shrink: 0; }
@@ -572,7 +575,8 @@
     .header { flex-wrap: wrap; padding: 6px 10px; row-gap: 4px; }
     .header h1 { font-size: 17px; }
     .header-right { margin-left: auto; gap: 6px; font-size: 12px; }
-    .header .btn { padding: 5px 10px; font-size: 12px; }
+    .header .btn { padding: 5px 8px; font-size: 12px; white-space: nowrap; }
+    .header .pc-only { display: none; }
     .proc-estimate {
       order: 3; flex: 0 0 100%; justify-content: flex-start;
       flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
@@ -602,10 +606,11 @@
   <div class="proc-estimate" id="procEstimate"></div>
   <div class="header-right">
     <span id="lastUpdated"></span>
-    <button class="btn" onclick="showSealModal()">シール・段ボール表</button>
+    <button class="btn" id="undoBtn" onclick="undoLast()" disabled><span>↩<span class="pc-only"> 元に</span>戻す</span></button>
+    <button class="btn" onclick="showSealModal()"><span>シール<span class="pc-only">・段ボール</span>表</span></button>
     <button class="btn" onclick="loadData()">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
-      更新
+      <span class="pc-only">更新</span>
     </button>
   </div>
 </div>
@@ -758,6 +763,7 @@ function saveItem(it) {
   });
   // set(丸ごと)ではなく update(既知の項目だけ)にする。古いキャッシュ版ページ(SWRで更新直後は旧版が1回出る)が
   // 知らない新項目(manual/chaku/due_mail等)を丸ごと保存で消していた(2026-09-14 岸川様の厚さ保護フラグが消えGASが12へ戻した)
+  undoEdit(dbKeyOf(k), data);   // 「元に戻す」用に変更前を控える
   db.ref('items/' + k.replace(/[.#$/\[\]]/g,'_')).update(data);
 }
 
@@ -785,6 +791,8 @@ function saveAutoFix(it, orig) {
   Object.keys({ ...orig, ...it }).forEach(f => {
     if (f !== '_uid' && it[f] !== orig[f]) diff[f] = (it[f] !== undefined && it[f] !== '') ? it[f] : null;
   });
+  // 人の操作の直後に同じ行へ入る自動補正は、その操作の一部として一緒に戻す
+  if (undoCur && undoCur.rows[dbKeyOf(itemKey(it))]) undoEdit(dbKeyOf(itemKey(it)), diff);
   if (Object.keys(diff).length) db.ref('items/' + itemKey(it).replace(/[.#$/[]]/g, '_')).update(diff);
 }
 
@@ -806,9 +814,13 @@ function ichibaDueNotify(it) {
 
 function saveColOrder(cols) {
   colOrder = cols;
+  if (srvColOrder && JSON.stringify(srvColOrder) !== JSON.stringify(cols)) undoBegin().colOrder = [srvColOrder.slice(), cols.slice()];
   db.ref('settings/colOrder').set(cols);
 }
-function saveRowOrder(order) { db.ref('settings/rowOrder').set(order); }
+function saveRowOrder(order) {
+  if (rowOrderCache && rowOrderCache.length && JSON.stringify(rowOrderCache) !== JSON.stringify(order)) undoBegin().rowOrder = [rowOrderCache.slice(), order.slice()];
+  db.ref('settings/rowOrder').set(order);
+}
 
 // Load all data from Firebase and listen for changes
 let rowOrderCache = null;          // settings/rowOrder の最新値（null=まだ受信していない）
@@ -872,6 +884,7 @@ function loadData() {
   db.ref('items').on('value', snap => {
     liveLoaded = true;   // サーバーの実データ受信＝以後は保存OK
     const data = snap.val() || {};
+    const raw = {}; Object.keys(data).forEach(k => { raw[k] = { ...data[k] }; }); srvItems = raw;   // 「元に戻す」用の控え
     allItems = Object.values(data).map(it => {
       it._uid = it._uid || Object.keys(data).find(k => data[k] === it);
       return it;
@@ -948,10 +961,168 @@ function loadData() {
           colOrder.splice(i === -1 ? colOrder.length : i + 1, 0, col);
         }
       });
+      srvColOrder = colOrder.slice();
     }
   });
 }
 function getColOrder() { return colOrder; }
+
+// ===== 一つ前に戻す（2026-12-17 本人指示）=====
+// この画面(タブ)で人がした操作を新しい順に控え、ヘッダーの「元に戻す」で1操作ずつ戻す。
+// ・1回の操作で連動して変わった項目（長さ→入数・配送、実際→製造完了 など）は、同じ処理の中の保存をまとめて1操作にする
+// ・戻すのは「変わった項目だけ」。控えた後に他の端末や自動同期が変えた行は上書きせず、戻せない旨を出す（黙らせない）
+// ・再読み込みしても残る（sessionStorage・12時間・30操作まで）
+let srvItems = {};          // サーバーの最新の生データ（DBキー→行）。自動補正で書き換わる前の控え
+let srvColOrder = null;     // 列順の最新値（colOrder は並べ替え時にその場で書き換わるため別に持つ）
+let undoStack = [];
+let undoCur = null;         // いま記録中の操作（同じ処理が終わるまで開いている）
+let undoBusy = false;
+const UNDO_KEY = 'kakou_undo_v1', UNDO_MAX = 30, UNDO_TTL = 12 * 3600 * 1000;
+// 戻さない項目: 送信済みの印（戻すとメールやEC出荷の記録が二重になる）
+const UNDO_SKIP = ['_uid', 'ec_logged', 'due_mail', 'due_mail_at', 'shk_sent'];
+// 裏方の項目: これだけの変化は操作として数えない。後から変わっていても行の取り消しは止めない
+const UNDO_SOFT = ['setup_done', 'ord_base', 'manual', 'zaiko_at', 'completed_at', 'remark'];
+const UNDO_LABEL = { zaiko_qty: '加在', humanchk: '確認', important_note: 'メモ', nouhin_biko: '納品書備考', tokka: '特価', soryo: '送料', net_tanka: 'ネット単価',
+  net_soryo: 'ネット送料', net_total: '振込額', net_name: '宛名', chaku: '着日', chaku_kbn: '着日の時間帯', due_kbn: '出荷の時間帯', nouki_renraku: '納期連絡', stock_minus: '在庫引き', archived_at: '出荷完了日', nouhin_pre: '納品書の印' };
+const UNDO_PRIOR = ['actual', 'planned', 'due', 'customer', 'hinmei', 'grade', 'length', 'thickness', 'width', 'qty', 'carrier', 'zaiko', 'zaiko_qty', 'seal', 'danball', 'ryoutan', 'tosou', 'humanchk', 'order', 'remark'];
+function undoNorm(v) { return v === undefined || v === null ? '' : String(v); }
+function dbKeyOf(key) { return String(key).replace(/[.#$/\[\]]/g, '_'); }
+function undoBegin() {
+  if (!undoCur) {
+    undoCur = { t: Date.now(), rows: {} };
+    undoStack.push(undoCur);
+    setTimeout(undoClose, 0);
+  }
+  return undoCur;
+}
+// 記録を締める。結局なにも変わっていない操作は捨てる
+function undoClose() {
+  const op = undoCur; if (!op) return;
+  undoCur = null;
+  Object.keys(op.rows).forEach(k => {
+    const r = op.rows[k]; if (r.type !== 'edit') return;
+    Object.keys(r.f).forEach(f => { if (undoNorm(r.f[f][0]) === undoNorm(r.f[f][1])) delete r.f[f]; });
+    if (!Object.keys(r.f).some(f => f === 'remark' || !UNDO_SOFT.includes(f))) delete op.rows[k];
+  });
+  if (!Object.keys(op.rows).length && !op.rowOrder && !op.colOrder) undoStack = undoStack.filter(o => o !== op);
+  else op.label = undoLabel(op);
+  undoSync();
+}
+function undoSync() {
+  undoStack = undoStack.filter(o => Date.now() - o.t < UNDO_TTL).slice(-UNDO_MAX);
+  try { sessionStorage.setItem(UNDO_KEY, JSON.stringify(undoStack)); } catch (e) {}
+  const b = document.getElementById('undoBtn'); if (!b) return;
+  const top = undoStack[undoStack.length - 1];
+  b.disabled = !top;
+  b.title = top ? '取り消す操作: ' + (top.label || '') + '（あと' + undoStack.length + '回戻せます・Ctrl+Z）' : 'この画面でした操作を1つずつ戻します（いまは戻すものがありません）';
+}
+function undoEdit(dbKey, data) {
+  const before = srvItems[dbKey]; if (undoBusy || !before) return;
+  const fs = Object.keys(data).filter(f => !UNDO_SKIP.includes(f) && undoNorm(before[f]) !== undoNorm(data[f]));
+  if (!fs.length) return;
+  const op = undoBegin();
+  const r = op.rows[dbKey] || (op.rows[dbKey] = { type: 'edit', name: undoRowName(before), f: {} });
+  if (r.type !== 'edit') return;
+  const nv = v => (v === undefined || v === '') ? null : v;
+  fs.forEach(f => { if (r.f[f]) r.f[f][1] = nv(data[f]); else r.f[f] = [nv(before[f]), nv(data[f])]; });
+}
+// 行の追加・削除（必ずこの2つを通す）
+function dbAddRow(key, row) {
+  if (!undoBusy) undoBegin().rows[dbKeyOf(key)] = { type: 'add', name: undoRowName(row), row: { ...row } };
+  db.ref('items/' + dbKeyOf(key)).set(row);
+}
+function dbRemoveRow(key) {
+  const k = dbKeyOf(key), row = srvItems[k];
+  if (!undoBusy && row) undoBegin().rows[k] = { type: 'del', name: undoRowName(row), row: { ...row } };
+  db.ref('items/' + k).remove();
+}
+function undoRowName(r) {
+  const len = parseInt(r.length, 10);
+  return [r.customer || '(取引先なし)', r.grade || '', isNaN(len) ? '' : (len >= 1000 ? len / 1000 + 'm' : String(len))].filter(Boolean).join(' ');
+}
+function undoVal(f, v) {
+  v = undoNorm(v);
+  if (f === 'due' && v) return fmtDue(v) || v;
+  if (f === 'archived_at' && v) return isoFromTs(Number(v));
+  if (['ryoutan', 'tosou', 'zaiko', 'humanchk'].includes(f)) return v === '1' ? 'あり' : 'なし';
+  return v === '' ? '空' : (v.length > 14 ? v.slice(0, 14) + '…' : v);
+}
+function undoLabel(op) {
+  if (op.rowOrder) return '行の並べ替え';
+  if (op.colOrder) return '列の並べ替え';
+  const ks = Object.keys(op.rows), r = op.rows[ks[0]];
+  const more = ks.length > 1 ? `（ほか${ks.length - 1}行）` : '';
+  if (r.type === 'add') return r.name + ' 行の追加' + more;
+  if (r.type === 'del') return r.name + ' 行の削除' + more;
+  const fs = Object.keys(r.f);
+  if (r.f.archived && !r.f.actual && !r.f.order) return r.name + (undoNorm(r.f.archived[1]) === '1' ? ' 出荷完了' : ' 出荷完了から戻す') + more;
+  const f = UNDO_PRIOR.find(x => fs.includes(x)) || fs.find(x => !UNDO_SOFT.includes(x)) || fs[0];
+  const n = fs.filter(x => x !== f && !UNDO_SOFT.includes(x)).length;
+  return `${r.name} ${UNDO_LABEL[f] || COL_LABELS[f] || f} ${undoVal(f, r.f[f][0])}→${undoVal(f, r.f[f][1])}${n ? ' など' : ''}${more}`;
+}
+// 1操作を取り消す。戻せた分の「逆の操作」と、戻せなかった数を返す
+function undoApply(op) {
+  const inv = { t: Date.now(), rows: {} }; let done = 0, ng = 0;
+  undoBusy = true;
+  try {
+    Object.keys(op.rows).forEach(k => {
+      const r = op.rows[k], cur = srvItems[k], ref = db.ref('items/' + k);
+      if (r.type === 'del') {
+        if (cur) { ng++; return; }
+        ref.set(r.row); inv.rows[k] = { type: 'add', name: r.name, row: r.row }; done++; return;
+      }
+      if (!cur) { ng++; return; }
+      if (r.type === 'add') {
+        if (['customer', 'grade', 'length', 'planned', 'actual', 'order'].some(f => undoNorm(cur[f]) !== undoNorm(r.row[f]))) { ng++; return; }
+        ref.remove(); inv.rows[k] = { type: 'del', name: r.name, row: { ...cur } }; done++; return;
+      }
+      const same = f => undoNorm(cur[f]) === undoNorm(r.f[f][1]);
+      const fs = Object.keys(r.f);
+      const ok = fs.filter(same);
+      if (!ok.length || fs.some(f => !same(f) && !UNDO_SOFT.includes(f))) { ng++; return; }
+      const upd = {}, f2 = {};
+      ok.forEach(f => { upd[f] = r.f[f][0]; f2[f] = [r.f[f][1], r.f[f][0]]; });
+      ref.update(upd); inv.rows[k] = { type: 'edit', name: r.name, f: f2 }; done++;
+      if (r.f.due) {   // 出荷日: 送信待ちの納期連絡メールを止める。もう送った後なら、戻した日付で送り直す
+        const it = allItems.find(i => dbKeyOf(itemKey(i)) === k);
+        if (it) { clearTimeout(ichibaDueTimers[itemKey(it)]); if (undoNorm(cur.due_mail) && undoNorm(cur.due_mail) === undoNorm(r.f.due[1])) ichibaDueNotify(it); }
+      }
+    });
+    if (op.rowOrder) {
+      if (JSON.stringify(rowOrderCache) === JSON.stringify(op.rowOrder[1])) { db.ref('settings/rowOrder').set(op.rowOrder[0]); inv.rowOrder = [op.rowOrder[1], op.rowOrder[0]]; done++; } else ng++;
+    }
+    if (op.colOrder) {
+      if (JSON.stringify(srvColOrder) === JSON.stringify(op.colOrder[1])) { colOrder = op.colOrder[0].slice(); db.ref('settings/colOrder').set(op.colOrder[0]); inv.colOrder = [op.colOrder[1], op.colOrder[0]]; done++; } else ng++;
+    }
+  } finally { undoBusy = false; }
+  undoStack = undoStack.filter(o => o !== op);
+  inv.label = op.label;
+  undoSync();
+  render();
+  return { inv, done, ng };
+}
+function undoRun(op, redo) {
+  if (!op) return;
+  if (!liveLoaded) { alert('サーバーと同期中です。数秒待ってからもう一度お試しください。'); return; }
+  undoClose();
+  closeCDrop(); closeDuePop(); closeRowMenu();
+  const label = op.label || '', res = undoApply(op);
+  const ngMsg = res.ng ? '後から変更・削除されているため' + (res.done ? '一部' : '') + '戻せませんでした' : '';
+  if (!res.done) { yamaToast(`⚠ ${label} は${ngMsg}`, null); return; }
+  if (redo) { undoStack.push(res.inv); undoSync(); }
+  yamaToast((redo ? '↪ やり直しました：' : '↩ 取り消しました：') + label + (ngMsg ? `（${ngMsg}）` : ''),
+    redo ? null : () => undoRun(res.inv, true), 'やり直す');
+}
+function undoLast() { undoClose(); undoRun(undoStack[undoStack.length - 1]); }
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== 'z') return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;   // 文字入力中はブラウザの取り消しに任せる
+  if (document.querySelector('.modal-overlay.show') || !undoStack.length) return;
+  e.preventDefault(); undoLast();
+});
+try { undoStack = JSON.parse(sessionStorage.getItem(UNDO_KEY) || '[]') || []; } catch (e) { undoStack = []; }
+undoSync();
 
 // ===== Cell renderers =====
 const gradeOpts = ['-','丸節','小節','特上小','無節','無節特上','生節','B丸節','B特上小'];
@@ -1013,15 +1184,9 @@ function onYamaTap(el, ev){
   if (p && a >= p) { yamaToast('全部終わっています（直すときは右の▾）', null); return; }
   let next = (Math.floor(a / y) + 1) * y;
   if (p && next > p) next = p;
-  const snap = { actual: it.actual, order: it.order, completed_at: it.completed_at, archived: it.archived, archived_at: it.archived_at };
   onGenSelChange({ value: String(next), dataset: { key, field: 'actual' } });
-  yamaToast(`${yamaDisp(next, y)} を記録しました`, () => {
-    const it2 = allItems.find(i => itemKey(i) === key);
-    if (!it2) return;
-    Object.keys(snap).forEach(f => { it2[f] = snap[f] === undefined ? '' : snap[f]; });
-    saveItem(it2);
-    render();
-  });
+  const op = undoCur;
+  yamaToast(`${yamaDisp(next, y)} を記録しました`, () => undoRun(undoStack.includes(op) ? op : null));
 }
 // スマホ: 実際セルをタップ＝予定と同じ数量を入れる（2026-12-10 本人）
 // 入るのは実際が「-」か予定未満の数字の時だけ。予定と同じ以上・配送確認等の状態・予定なしは従来どおり一覧が開く。
@@ -1041,22 +1206,16 @@ function onActTap(el, ev){
   const now = Date.now();
   if (actTapAt[key] && now - actTapAt[key] < 800) return;   // 2度押しで一覧が開かないように
   actTapAt[key] = now;
-  const snap = { actual: it.actual, order: it.order, completed_at: it.completed_at, archived: it.archived, archived_at: it.archived_at };
   onGenSelChange({ value: String(p), dataset: { key, field: 'actual' } });
-  yamaToast(`実際に ${p} を入れました`, () => {
-    const it2 = allItems.find(i => itemKey(i) === key);
-    if (!it2) return;
-    Object.keys(snap).forEach(f => { it2[f] = snap[f] === undefined ? '' : snap[f]; });
-    saveItem(it2);
-    render();
-  });
+  const op = undoCur;
+  yamaToast(`実際に ${p} を入れました`, () => undoRun(undoStack.includes(op) ? op : null));
 }
-function yamaToast(msg, undo){
+function yamaToast(msg, undo, btnLabel){
   const old = document.getElementById('yama-toast'); if (old) old.remove();
   const d = document.createElement('div'); d.id = 'yama-toast';
   d.textContent = msg;
   if (undo) {
-    const b = document.createElement('button'); b.textContent = '取消';
+    const b = document.createElement('button'); b.textContent = btnLabel || '取消';
     b.onclick = ev => { ev.stopPropagation(); d.remove(); undo(); };
     d.appendChild(b);
   }
@@ -2739,7 +2898,7 @@ function toggleMinouhin(i) {
 function toggleCalcCols() { showCalcCols = !showCalcCols; localStorage.setItem('show_calc_cols', showCalcCols ? '1' : ''); render(); }
 
 function onDeleteRow(key) {
-  db.ref('items/' + key.replace(/[.#$/\[\]]/g,'_')).remove();
+  dbRemoveRow(key);
 }
 
 // ⋯ボタン（製造中・製造完了で共通）。設定済みの特価/送料/メモは色とツールチップで分かるようにする
@@ -2975,7 +3134,7 @@ function rowMenuCopy() {
     if (it[f] !== undefined && it[f] !== '') copy[f] = it[f];
   });
   copy.actual = '-';   // コピーは未加工扱いに（実際はリセット）
-  db.ref('items/' + uid).set(copy);
+  dbAddRow(uid, copy);
 }
 function rowMenuNote() {
   const key = rowMenuKey;
@@ -3337,8 +3496,8 @@ function rowMenuDelete() {
   const label = [getVal(it,'customer'), getVal(it,'grade'),
     getVal(it,'length') ? `${getVal(it,'thickness')}×${getVal(it,'width')}×${getVal(it,'length')}` : '']
     .filter(Boolean).join('　');
-  if (!confirm(`この行を削除します。\n\n${label}\n\n削除しますか？`)) return;
-  db.ref('items/' + key.replace(/[.#$/\[\]]/g,'_')).remove();
+  if (!confirm(`この行を削除します。\n\n${label}\n\n削除しますか？\n（まちがえた時は、上の「元に戻す」で戻せます）`)) return;
+  dbRemoveRow(key);
 }
 document.addEventListener('click', () => closeRowMenu());
 document.addEventListener('scroll', e => {
@@ -3350,8 +3509,8 @@ document.addEventListener('scroll', e => {
 function onHardDelete(key) {
   const it = allItems.find(i => itemKey(i) === key);
   const label = it ? [getVal(it,'customer'), getVal(it,'grade'), getVal(it,'thickness')&&getVal(it,'length')?`${getVal(it,'thickness')}×${getVal(it,'width')}×${getVal(it,'length')}`:''].filter(Boolean).join('　') : '';
-  if (!confirm(`この行をデータごと削除します（出荷完了と違い元に戻せません）\n\n${label}\n\n削除しますか？`)) return;
-  db.ref('items/' + key.replace(/[.#$/\[\]]/g,'_')).remove();
+  if (!confirm(`この行をデータごと削除します（出荷完了の一覧には残りません）\n\n${label}\n\n削除しますか？\n（まちがえた時は、この画面を閉じる前なら上の「元に戻す」で戻せます）`)) return;
+  dbRemoveRow(key);
 }
 
 function onAddRow() {
@@ -3365,7 +3524,7 @@ function onAddRow() {
     qty: '8', planned: '-', actual: '-',
     seal: '無', danball: '無', remark: ''
   };
-  db.ref('items/' + uid).set(newRow);
+  dbAddRow(uid, newRow);
 }
 
 // ===== 予定数量を入れた直後の一括設定（シール・段ボール・配送・出荷日）=====
