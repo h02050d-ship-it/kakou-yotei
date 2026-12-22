@@ -239,6 +239,15 @@
   .mark-toggle.mt-tosou.on { background: #e91e63; border-color: #e91e63; }  /* 塗装＝ピンク（予定セルと統一。暗いと紫に見えるので明るめ） */
   .mark-toggle.mt-seal.on { background: #2e7d32; border-color: #2e7d32; }
   .mark-toggle.mt-danball.on { background: #ef6c00; border-color: #ef6c00; }
+  /* 段ボールは大・小を枠囲みで表示（2026-12-22 本人「大と小を間違えて用意することがある」）
+     大＝厚15mmの10枚入だけ／小＝それ以外で段ボールを使う行。判定は danballSize() */
+  .mark-toggle.mt-danball.on.db-l, .mark-toggle.mt-danball.on.db-s {
+    width: auto; min-width: 44px; height: auto; padding: 2px 3px; flex-direction: column; line-height: 1.05;
+    background: #fff; border-width: 2.5px; border-style: solid; }
+  .mark-toggle.mt-danball.on.db-l { border-color: #d84315; color: #d84315; }
+  .mark-toggle.mt-danball.on.db-s { border-color: #1565c0; color: #1565c0; }
+  .mark-toggle .db-t { font-size: 10px; font-weight: 700; white-space: nowrap; }
+  .mark-toggle .db-z { font-size: clamp(15px, 1.2vw, 19px); font-weight: 900; }
   .mark-toggle.mt-zaiko.on { background: #4caf50; border-color: #4caf50; }
   .cb-check { width: 24px; height: 24px; cursor: pointer; accent-color: #1a73e8; }
   .sel {
@@ -536,7 +545,7 @@
     .table-scroll table th[data-col="planned"]   { width: 50px !important; }
     .table-scroll table th[data-col="actual"]    { width: 50px !important; }
     .table-scroll table th[data-col="seal"]      { width: 34px !important; }
-    .table-scroll table th[data-col="danball"]   { width: 34px !important; }
+    .table-scroll table th[data-col="danball"]   { width: 52px !important; }
     .table-scroll table th[data-col="ryoutan"]   { width: 34px !important; }
     .table-scroll table th[data-col="tosou"]     { width: 34px !important; }
     .table-scroll table th[data-col="zaiko"]     { width: 42px !important; }
@@ -682,7 +691,7 @@ const db = firebase.database();
 
 const DEFAULT_COLS = ['ptime','stack','order','customer','hinmei','grade','thickness','width','length','qty','planned','actual','seal','danball','ryoutan','tosou','zaiko','carrier','due','remark'];
 const COL_LABELS = {ptime:'加工時間',stack:'スタ段数','order':'製造順',customer:'取引先',hinmei:'品名',grade:'等級',thickness:'厚',width:'幅',length:'長',qty:'入数',planned:'予定',actual:'実際',seal:'シル',danball:'段ボ',ryoutan:'両切',tosou:'塗装',zaiko:'加在',carrier:'配送',due:'出荷日',remark:'備考'};
-const COL_WIDTHS = {ptime:'3.5%',stack:'3.5%',order:'3%',customer:'6.5%',hinmei:'2.5%',grade:'6%',thickness:'3%',width:'3%',length:'4%',qty:'3.5%',planned:'4.5%',actual:'4.5%',seal:'2.2%',danball:'2.2%',ryoutan:'2.2%',tosou:'2.2%',zaiko:'3%',carrier:'3.5%',due:'5%'};   // 備考(remark)は幅指定なし＝残り幅を全部もらう（2026-09-28 ⋯列は最小px）
+const COL_WIDTHS = {ptime:'3.5%',stack:'3.5%',order:'3%',customer:'6.5%',hinmei:'2.5%',grade:'6%',thickness:'3%',width:'3%',length:'4%',qty:'3.5%',planned:'4.5%',actual:'4.5%',seal:'2.2%',danball:'4%',ryoutan:'2.2%',tosou:'2.2%',zaiko:'3%',carrier:'3.5%',due:'5%'};   // 備考(remark)は幅指定なし＝残り幅を全部もらう（2026-09-28 ⋯列は最小px）
 
 let allItems = [];
 let colOrder = DEFAULT_COLS.slice();
@@ -1406,7 +1415,7 @@ function cellRenderers(it, sz) {
       ? `<div class="sel cdrop bnum" style="cursor:default">内容確認</div>`
       : (ym ? ym.actual : genSel(it,'actual',actOpts,sz,'bnum').replace('onclick="openCDrop(this,event)"', 'onclick="onActTap(this,event)"')),
     seal: `<div class="mark-toggle mt-seal ${getVal(it,'seal')==='有'?'on':''}" data-key="${k}" data-field="seal" onclick="onSealToggle(this)">${getVal(it,'seal')==='有'?'シ':''}</div>`,
-    danball: `<div class="mark-toggle mt-danball ${getVal(it,'danball')==='有'?'on':''}" data-key="${k}" data-field="danball" onclick="onSealToggle(this)">${getVal(it,'danball')==='有'?'段':''}</div>`,
+    danball: danballCell(it, k),
     ryoutan: `<div class="mark-toggle mt-kiri ${getVal(it,'ryoutan')==='1'?'on':''}" data-key="${k}" data-field="ryoutan" onclick="onMarkToggle(this)">${getVal(it,'ryoutan')==='1'?'切':''}</div>`,
     tosou: `<div class="mark-toggle mt-tosou ${getVal(it,'tosou')==='1'?'on':''}" data-key="${k}" data-field="tosou" onclick="onMarkToggle(this)">${getVal(it,'tosou')==='1'?'塗':''}</div>`,
     zaiko: zaikoCell(it, k),
@@ -1645,7 +1654,7 @@ function render() {
         <td>${e2(yamaSize(it) ? yamaDisp(getVal(it,'planned'), yamaSize(it)) : getVal(it,'planned'))}</td>
         <td>${e2(yamaSize(it) ? (getVal(it,'actual') ? yamaDisp(getVal(it,'actual'), yamaSize(it)) : '') : getVal(it,'actual'))||'-'}</td>
         <td>${getVal(it,'seal')==='有'?'有':''}</td>
-        <td>${getVal(it,'danball')==='有'?'有':''}</td>
+        <td>${getVal(it,'danball')==='有'?'段ボール'+danballSize(it):''}</td>
         <td>${getVal(it,'ryoutan')==='1'?'有':''}</td>
         <td>${getVal(it,'tosou')==='1'?'有':''}</td>
         <td>${getVal(it,'zaiko')==='1'?'有':(zaikoPartQty(it)>0?zaikoPartQty(it):'')}</td>
@@ -2349,6 +2358,16 @@ function applySoryoNote(it) {
 }
 function onSealChange(el) { saveField(el.dataset.key, el.dataset.field, el.checked?'有':'無'); }
 // シル「シ」・段ボ「段」のトグル表示。ON=有で表示、OFF=無で空
+// 段ボールの大・小（2026-12-22 本人指示）: 厚15mmの10枚入だけ「大」、それ以外で段ボールを使う行は「小」
+function danballSize(it) {
+  return (String(getVal(it, 'thickness')) === '15' && String(getVal(it, 'qty')) === '10') ? '大' : '小';
+}
+function danballCell(it, k) {
+  if (getVal(it, 'danball') !== '有')
+    return `<div class="mark-toggle mt-danball" data-key="${k}" data-field="danball" onclick="onSealToggle(this)"></div>`;
+  const z = danballSize(it);
+  return `<div class="mark-toggle mt-danball on ${z === '大' ? 'db-l' : 'db-s'}" data-key="${k}" data-field="danball" onclick="onSealToggle(this)" title="段ボール${z}（押すと段ボールなし）"><span class="db-t">段ボール</span><span class="db-z">${z}</span></div>`;
+}
 function onSealToggle(el){
   const on = el.classList.contains('on');
   if (!editGuard(el.dataset.key, el.dataset.field, on ? '無' : '有')) { render(); return; }
